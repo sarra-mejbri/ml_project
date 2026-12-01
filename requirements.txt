@@ -12,3 +12,5 @@ black
 flake8
 bandit
 pytest
+fastapi==0.162.5
+uvicorn

@@ -120,6 +120,22 @@ def task_evaluate_model(model, X_test, y_test):
     return metrics
 
 
+# ---------------------------------------------------------------------------
+# Task - lancement de l'API FastAPI (atelier 4)
+# ---------------------------------------------------------------------------
+@task(name="run-api")
+def run_api():
+    get_run_logger().info("API sur http://127.0.0.1:8000/docs (Ctrl+C pour arrêter)")
+    subprocess.run(  # nosec B603
+        [PYTHON, "-m", "uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000"],
+        cwd=PROJECT_DIR,
+        check=False,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Flows
+# ---------------------------------------------------------------------------
 @flow(name="code", log_prints=True)
 def flow_code():
     format_code()
@@ -151,7 +167,12 @@ def flow_all():
     X_train, X_test, y_train, y_test = task_prepare_data()  # 2
     model = task_train_model(X_train, y_train)  # 3
     task_save_model(model)  # 4
-    task_evaluate_model(model, X_test, y_test)
+    task_evaluate_model(model, X_test, y_test)  # 6
+
+
+@flow(name="api", log_prints=True)
+def flow_api():
+    run_api()
 
 
 FLOWS = {
@@ -160,6 +181,7 @@ FLOWS = {
     "entrainement": flow_train,
     "evaluate": flow_evaluate,
     "code": flow_code,
+    "api": flow_api,
 }
 
 

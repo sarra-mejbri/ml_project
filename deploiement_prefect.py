@@ -1,13 +1,4 @@
-"""
-Étape 5 - Déploiement et planification des flows (piste d'excellence).
 
-Terminal 1 : prefect server start
-Terminal 2 : prefect config set PREFECT_API_URL="http://127.0.0.1:4200/api"
-             python deploiement_prefect.py
-Terminal 3 : prefect deployment ls
-             prefect deployment run 'all/ml-pipeline-all'
-             prefect deployment run 'train/ml-pipeline-train'
-"""
 
 from prefect import serve
 from prefect.client.schemas.schedules import CronSchedule

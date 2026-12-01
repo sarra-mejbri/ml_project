@@ -60,3 +60,14 @@ def load_model(path):
     model = joblib.load(path)
     print("Modele charge")
     return model
+    
+    
+def predict(model, features):
+    """Prédit le résultat pour un dictionnaire de caractéristiques."""
+    df = pd.DataFrame([features])
+    cols = getattr(model, "feature_names_in_", None)
+    if cols is not None:
+        if not set(cols).issubset(df.columns):
+            df = pd.get_dummies(df)
+        df = df.reindex(columns=cols, fill_value=0)
+    return model.predict(df)[0]
