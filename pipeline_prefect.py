@@ -1,4 +1,5 @@
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,6 +13,7 @@ from model_pipeline import (
     evaluate_model,
     save_model,
     load_model,
+    log_to_mlflow,
 )
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -20,6 +22,14 @@ MODEL_PATH = PROJECT_DIR / "model.joblib"
 DATA_PATH = str(PROJECT_DIR / "adult.csv")
 REQUIREMENTS = PROJECT_DIR / "requirements.txt"
 
+
+# Docker (atelier 6) : à adapter ou à passer en variables d'environnement
+DOCKER_USER = os.getenv("DOCKER_USER", "ton_user_dockerhub")
+IMAGE_NAME = os.getenv("IMAGE_NAME", "sarra_mejbri_classe_mlops")
+IMAGE_TAG = os.getenv("IMAGE_TAG", "latest")
+CONTAINER_NAME = "fastapi-mlflow-app"
+LOCAL_IMAGE = f"{IMAGE_NAME}:{IMAGE_TAG}"
+HUB_IMAGE = f"{DOCKER_USER}/{IMAGE_NAME}:{IMAGE_TAG}"
 
 CODE_FILES = ["model_pipeline.py", "main.py", "pipeline_prefect.py"]
 
@@ -121,6 +131,55 @@ def task_evaluate_model(model, X_test, y_test):
 
 
 # ---------------------------------------------------------------------------
+# Tasks - MLflow (atelier 5)
+# ---------------------------------------------------------------------------
+@task(name="log-mlflow")
+def task_log_mlflow(model, metrics, run_name):
+    run_id = log_to_mlflow(model, metrics, run_name=run_name, model_path=MODEL_PATH)
+    get_run_logger().info("Run MLflow enregistré : %s (voir http://127.0.0.1:5000)", run_id)
+    return run_id
+
+
+@task(name="run-mlflow-ui")
+def run_mlflow_ui():
+    get_run_logger().info("Interface MLflow sur http://127.0.0.1:5000 (Ctrl+C pour arrêter)")
+    subprocess.run(  # nosec B603
+        [
+            PYTHON, "-m", "mlflow", "ui",
+            "--backend-store-uri", f"sqlite:///{PROJECT_DIR / 'mlflow.db'}",
+            "--host", "0.0.0.0", "--port", "5000",
+        ],
+        cwd=PROJECT_DIR,
+        check=False,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Tasks - Docker (atelier 6)
+# ---------------------------------------------------------------------------
+@task(name="docker-build")
+def docker_build():
+    _run(["docker", "build", "-t", LOCAL_IMAGE, "."])
+    _run(["docker", "images", IMAGE_NAME])
+
+
+@task(name="docker-push")
+def docker_push():
+    _run(["docker", "tag", LOCAL_IMAGE, HUB_IMAGE])
+    _run(["docker", "push", HUB_IMAGE])
+    get_run_logger().info("Image publiée : https://hub.docker.com/r/%s/%s", DOCKER_USER, IMAGE_NAME)
+
+
+@task(name="docker-run")
+def docker_run():
+    # Supprime l'ancien conteneur s'il existe, puis lance le nouveau
+    _run(["docker", "rm", "-f", CONTAINER_NAME], allow_fail=True)
+    _run(["docker", "run", "-d", "--name", CONTAINER_NAME, "-p", "8000:8000", LOCAL_IMAGE])
+    _run(["docker", "ps", "--filter", f"name={CONTAINER_NAME}"])
+    get_run_logger().info("API conteneurisée : http://127.0.0.1:8000/docs")
+
+
+# ---------------------------------------------------------------------------
 # Task - lancement de l'API FastAPI (atelier 4)
 # ---------------------------------------------------------------------------
 @task(name="run-api")
@@ -149,6 +208,8 @@ def flow_train():
     X_train, X_test, y_train, y_test = task_prepare_data()
     model = task_train_model(X_train, y_train)
     task_save_model(model)
+    metrics = task_evaluate_model(model, X_test, y_test)
+    task_log_mlflow(model, metrics, "train")
 
 
 @flow(name="evaluate", log_prints=True)
@@ -167,12 +228,33 @@ def flow_all():
     X_train, X_test, y_train, y_test = task_prepare_data()  # 2
     model = task_train_model(X_train, y_train)  # 3
     task_save_model(model)  # 4
-    task_evaluate_model(model, X_test, y_test)  # 6
+    metrics = task_evaluate_model(model, X_test, y_test)  # 6
+    task_log_mlflow(model, metrics, "all")  # 7 - suivi MLflow
 
 
 @flow(name="api", log_prints=True)
 def flow_api():
     run_api()
+
+
+@flow(name="mlflow", log_prints=True)
+def flow_mlflow():
+    run_mlflow_ui()
+
+
+@flow(name="cd", log_prints=True)
+def flow_cd():
+    """Déploiement continu : construire, publier puis lancer l'image Docker."""
+    docker_build()
+    docker_push()
+    docker_run()
+
+
+@flow(name="docker", log_prints=True)
+def flow_docker():
+    """Construire et lancer l'image en local, sans publier sur Docker Hub."""
+    docker_build()
+    docker_run()
 
 
 FLOWS = {
@@ -182,6 +264,9 @@ FLOWS = {
     "evaluate": flow_evaluate,
     "code": flow_code,
     "api": flow_api,
+    "mlflow": flow_mlflow,
+    "docker": flow_docker,
+    "cd": flow_cd,
 }
 
 

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import joblib
 import numpy as np
 import pandas as pd
@@ -5,6 +7,13 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import accuracy_score
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import StandardScaler
+
+# =============================================================================
+# Configuration MLflow (atelier 5)
+# =============================================================================
+BASE_DIR = Path(__file__).resolve().parent
+MLFLOW_TRACKING_URI = f"sqlite:///{BASE_DIR / 'mlflow.db'}"
+MLFLOW_EXPERIMENT = "adult_prediction"
 
 
 def prepare_data(path):
@@ -60,8 +69,8 @@ def load_model(path):
     model = joblib.load(path)
     print("Modele charge")
     return model
-    
-    
+
+
 def predict(model, features):
     """Prédit le résultat pour un dictionnaire de caractéristiques."""
     df = pd.DataFrame([features])
@@ -71,3 +80,51 @@ def predict(model, features):
             df = pd.get_dummies(df)
         df = df.reindex(columns=cols, fill_value=0)
     return model.predict(df)[0]
+
+
+# =============================================================================
+# Suivi MLflow (atelier 5)
+# =============================================================================
+def setup_mlflow():
+    import mlflow
+    """Configure MLflow : base SQLite locale + nom de l'expérience."""
+    mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
+    mlflow.set_experiment(MLFLOW_EXPERIMENT)
+
+
+def log_to_mlflow(model, metrics, run_name="train", model_path=None):
+    import mlflow
+    import mlflow.sklearn
+    """Enregistre un run MLflow : hyperparamètres, métriques, modèle et artefact."""
+    setup_mlflow()
+    with mlflow.start_run(run_name=run_name) as run:
+        # 1) Hyperparamètres
+        mlflow.log_param("model_type", type(model).__name__)
+        if hasattr(model, "get_params"):
+            params = {
+                k: v
+                for k, v in model.get_params().items()
+                if isinstance(v, (int, float, str, bool)) or v is None
+            }
+            mlflow.log_params(params)
+
+        # 2) Métriques (evaluate_model renvoie l'accuracy)
+        if isinstance(metrics, dict):
+            mlflow.log_metrics({k: float(v) for k, v in metrics.items()})
+        else:
+            mlflow.log_metric("accuracy", float(metrics))
+
+            # 3) Modèle au format MLflow
+            mlflow.sklearn.log_model(
+                model,
+                name="model",
+                skops_trusted_types=[
+                    "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"
+                ],
+            )
+
+        # 4) Artefact : le fichier model.joblib sauvegardé
+        if model_path is not None and Path(model_path).exists():
+            mlflow.log_artifact(str(model_path))
+
+        return run.info.run_id
