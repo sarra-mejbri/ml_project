@@ -1,0 +1,13 @@
+# Image du serveur MLflow : stocke les métriques (SQLite) et les modèles (artefacts)
+FROM python:3.10-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+RUN pip install --no-cache-dir --default-timeout=1000 --retries 10 mlflow==3.18.0
+WORKDIR /mlflow
+# Données persistées dans un volume Docker monté sur /mlflow
+VOLUME /mlflow
+EXPOSE 5000
+CMD ["mlflow", "server", \
+     "--backend-store-uri", "sqlite:////mlflow/mlflow.db", \
+     "--artifacts-destination", "/mlflow/artifacts", \
+     "--serve-artifacts", \
+     "--host", "0.0.0.0", "--port", "5000"]

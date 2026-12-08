@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -58,19 +59,13 @@ class PredictionRequest(BaseModel):
         json_schema_extra={
             "example": {
                 "age": 39,
-                "workclass": "State-gov",
-                "fnlwgt": 77516,
-                "education": "Bachelors",
-                "education.num": 13,
-                "marital.status": "Never-married",
-                "occupation": "Adm-clerical",
-                "relationship": "Not-in-family",
-                "race": "White",
-                "sex": "Male",
-                "capital.gain": 2174,
-                "capital.loss": 0,
-                "hours.per.week": 40,
-                "native.country": "United-States",
+                "workclass": "Private",
+                "education-num": 13,
+                "marital-status": "Married-civ-spouse",
+                "occupation": "Exec-managerial",
+                "relationship": "Husband",
+                "capital-gain": 0,
+                "capital-loss": 0,
             }
         },
     )
@@ -80,9 +75,10 @@ class PredictionResponse(BaseModel):
     prediction: Any
 
 
-@app.get("/")
-def root():
-    return {"message": "API de prédiction opérationnelle. Voir /docs"}
+@app.get("/", include_in_schema=False)
+def interface_web():
+    """Interface web ergonomique pour tester la prédiction (en plus de Swagger)."""
+    return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/health")

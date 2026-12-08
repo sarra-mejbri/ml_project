@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 
 import joblib
@@ -12,7 +13,12 @@ from sklearn.preprocessing import StandardScaler
 # Configuration MLflow (atelier 5)
 # =============================================================================
 BASE_DIR = Path(__file__).resolve().parent
-MLFLOW_TRACKING_URI = f"sqlite:///{BASE_DIR / 'mlflow.db'}"
+# Par défaut : base SQLite locale. Pour utiliser le conteneur MLflow :
+#   export MLFLOW_TRACKING_URI=http://127.0.0.1:5000
+MLFLOW_TRACKING_URI = os.getenv("MLFLOW_TRACKING_URI", f"sqlite:///{BASE_DIR / 'mlflow.db'}")
+PREPROCESS_PATH = BASE_DIR / "preprocess.joblib"
+NUM_COLS = ["age", "education-num", "log_capital_gain", "log_capital_loss"]
+CAT_COLS = ["workclass", "marital-status", "occupation"]
 MLFLOW_EXPERIMENT = "adult_prediction"
 
 
@@ -26,13 +32,14 @@ def prepare_data(path):
     df["log_capital_gain"] = np.log1p(df["capital-gain"])
     df["log_capital_loss"] = np.log1p(df["capital-loss"])
 
-    num_cols = ["age", "education-num", "log_capital_gain", "log_capital_loss"]
-    num = pd.DataFrame(StandardScaler().fit_transform(df[num_cols]), columns=num_cols)
+    scaler = StandardScaler().fit(df[NUM_COLS])
+    num = pd.DataFrame(scaler.transform(df[NUM_COLS]), columns=NUM_COLS)
     num["age_carre"] = num["age"] ** 2
 
-    dummies = pd.get_dummies(
-        df[["workclass", "marital-status", "occupation"]], drop_first=True, dtype=int
-    )
+    # Sauvegarde du scaler pour appliquer le même prétraitement à la prédiction
+    joblib.dump(scaler, PREPROCESS_PATH)
+
+    dummies = pd.get_dummies(df[CAT_COLS], drop_first=True, dtype=int)
 
     x = pd.concat([num, df[["vit_chez_parents"]], dummies], axis=1)
     y = pd.cut(df["hours-per-week"], [0, 34, 45, 99], labels=[0, 1, 2]).astype(int)
@@ -72,30 +79,51 @@ def load_model(path):
 
 
 def predict(model, features):
-    """Prédit le résultat pour un dictionnaire de caractéristiques."""
+    """Prédit la classe d'heures travaillées à partir des données brutes d'une personne.
+
+    Applique le même prétraitement que prepare_data() : colonnes calculées,
+    mise à l'échelle (scaler sauvegardé à l'entraînement) et encodage one-hot.
+    """
     df = pd.DataFrame([features])
-    cols = getattr(model, "feature_names_in_", None)
-    if cols is not None:
-        if not set(cols).issubset(df.columns):
-            df = pd.get_dummies(df)
-        df = df.reindex(columns=cols, fill_value=0)
-    return model.predict(df)[0]
+    cols = list(getattr(model, "feature_names_in_", []))
+
+    if PREPROCESS_PATH.exists() and "age" in df.columns:
+        scaler = joblib.load(PREPROCESS_PATH)
+        defaults = {"education-num": 10, "capital-gain": 0, "capital-loss": 0, "relationship": ""}
+        for col, val in defaults.items():
+            if col not in df.columns:
+                df[col] = val
+        df["vit_chez_parents"] = (df["relationship"] == "Own-child").astype(int)
+        df["log_capital_gain"] = np.log1p(pd.to_numeric(df["capital-gain"]))
+        df["log_capital_loss"] = np.log1p(pd.to_numeric(df["capital-loss"]))
+        num = pd.DataFrame(scaler.transform(df[NUM_COLS]), columns=NUM_COLS)
+        num["age_carre"] = num["age"] ** 2
+        dummies = pd.get_dummies(df.reindex(columns=CAT_COLS), dtype=int)
+        x = pd.concat([num, df[["vit_chez_parents"]], dummies], axis=1)
+    else:
+        x = pd.get_dummies(df, dtype=int)
+
+    if cols:
+        x = x.reindex(columns=cols, fill_value=0)
+    return model.predict(x)[0]
 
 
 # =============================================================================
 # Suivi MLflow (atelier 5)
 # =============================================================================
 def setup_mlflow():
-    import mlflow
     """Configure MLflow : base SQLite locale + nom de l'expérience."""
+    import mlflow  # import local : MLflow n'est pas nécessaire dans l'image Docker
+
     mlflow.set_tracking_uri(MLFLOW_TRACKING_URI)
     mlflow.set_experiment(MLFLOW_EXPERIMENT)
 
 
 def log_to_mlflow(model, metrics, run_name="train", model_path=None):
+    """Enregistre un run MLflow : hyperparamètres, métriques, modèle et artefact."""
     import mlflow
     import mlflow.sklearn
-    """Enregistre un run MLflow : hyperparamètres, métriques, modèle et artefact."""
+
     setup_mlflow()
     with mlflow.start_run(run_name=run_name) as run:
         # 1) Hyperparamètres
@@ -114,14 +142,14 @@ def log_to_mlflow(model, metrics, run_name="train", model_path=None):
         else:
             mlflow.log_metric("accuracy", float(metrics))
 
-            # 3) Modèle au format MLflow
-            mlflow.sklearn.log_model(
-                model,
-                name="model",
-                skops_trusted_types=[
-                    "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"
-                ],
-            )
+        # 3) Modèle au format MLflow
+        mlflow.sklearn.log_model(
+            model,
+            name="model",
+            skops_trusted_types=[
+                "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"
+            ],
+        )
 
         # 4) Artefact : le fichier model.joblib sauvegardé
         if model_path is not None and Path(model_path).exists():

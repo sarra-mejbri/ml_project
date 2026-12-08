@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prédiction des heures travaillées - Adult</title>
+<style>
+  :root { --bleu: #1f3a68; --accent: #2e6bd3; --fond: #f4f6fb; --gris: #6b7280; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--fond); color: #1f2937; }
+  header { background: var(--bleu); color: #fff; padding: 22px 32px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header p { margin: 6px 0 0; opacity: .85; font-size: 14px; }
+  main { max-width: 900px; margin: 28px auto; padding: 0 20px; display: grid; grid-template-columns: 1.4fr 1fr; gap: 22px; }
+  .carte { background: #fff; border-radius: 12px; padding: 24px; box-shadow: 0 2px 10px rgba(0,0,0,.06); }
+  h2 { margin: 0 0 16px; font-size: 17px; color: var(--bleu); }
+  .grille { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  label { display: block; font-size: 13px; color: var(--gris); margin-bottom: 4px; }
+  input, select { width: 100%; padding: 9px 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 14px; background: #fff; }
+  input:focus, select:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  button { margin-top: 20px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font-size: 15px; font-weight: 600; cursor: pointer; }
+  button:hover { background: var(--bleu); }
+  button:disabled { opacity: .6; cursor: wait; }
+  #resultat { text-align: center; padding-top: 10px; }
+  .badge { display: inline-block; margin: 14px 0 8px; padding: 14px 20px; border-radius: 10px; font-size: 20px; font-weight: 700; }
+  .c0 { background: #e0f2fe; color: #075985; }
+  .c1 { background: #dcfce7; color: #166534; }
+  .c2 { background: #fee2e2; color: #991b1b; }
+  .vide { color: var(--gris); font-size: 14px; }
+  .erreur { color: #b91c1c; font-size: 14px; }
+  footer { text-align: center; color: var(--gris); font-size: 12px; margin: 10px 0 30px; }
+  footer a { color: var(--accent); }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } .grille { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Prédiction des heures travaillées par semaine</h1>
+  <p>Modèle HistGradientBoosting entraîné sur le dataset Adult (UCI), exposé par FastAPI dans un conteneur Docker</p>
+</header>
+
+<main>
+  <form class="carte" id="formulaire">
+    <h2>Profil de la personne</h2>
+    <div class="grille">
+      <div><label for="age">Âge</label><input id="age" type="number" min="17" max="90" value="39" required></div>
+      <div><label for="education-num">Années d'études</label><input id="education-num" type="number" min="1" max="16" value="13" required></div>
+      <div>
+        <label for="workclass">Type d'employeur</label>
+        <select id="workclass">
+          <option>Private</option><option>Self-emp-not-inc</option><option>Self-emp-inc</option>
+          <option>Local-gov</option><option>State-gov</option><option>Federal-gov</option><option>Without-pay</option>
+        </select>
+      </div>
+      <div>
+        <label for="occupation">Profession</label>
+        <select id="occupation">
+          <option>Exec-managerial</option><option>Prof-specialty</option><option>Adm-clerical</option>
+          <option>Sales</option><option>Craft-repair</option><option>Tech-support</option>
+          <option>Machine-op-inspct</option><option>Transport-moving</option><option>Handlers-cleaners</option>
+          <option>Farming-fishing</option><option>Protective-serv</option><option>Other-service</option>
+          <option>Priv-house-serv</option><option>Armed-Forces</option>
+        </select>
+      </div>
+      <div>
+        <label for="marital-status">Situation familiale</label>
+        <select id="marital-status">
+          <option>Married-civ-spouse</option><option>Never-married</option><option>Divorced</option>
+          <option>Separated</option><option>Widowed</option><option>Married-spouse-absent</option><option>Married-AF-spouse</option>
+        </select>
+      </div>
+      <div>
+        <label for="relationship">Relation dans le foyer</label>
+        <select id="relationship">
+          <option>Husband</option><option>Wife</option><option>Own-child</option>
+          <option>Not-in-family</option><option>Unmarried</option><option>Other-relative</option>
+        </select>
+      </div>
+      <div><label for="capital-gain">Gains en capital ($)</label><input id="capital-gain" type="number" min="0" value="0"></div>
+      <div><label for="capital-loss">Pertes en capital ($)</label><input id="capital-loss" type="number" min="0" value="0"></div>
+    </div>
+    <button type="submit" id="bouton">Prédire</button>
+  </form>
+
+  <section class="carte" id="resultat">
+    <h2>Résultat</h2>
+    <p class="vide" id="message">Remplis le profil puis clique sur « Prédire ».</p>
+  </section>
+</main>
+
+<footer>API : <code>POST /predict</code> · Documentation technique : <a href="/docs">Swagger</a></footer>
+
+<script>
+  const CLASSES = {
+    0: { texte: "Moins de 35 h / semaine", detail: "Temps partiel", css: "c0" },
+    1: { texte: "Entre 35 et 45 h / semaine", detail: "Temps plein", css: "c1" },
+    2: { texte: "Plus de 45 h / semaine", detail: "Heures longues", css: "c2" }
+  };
+  const champsNum = ["age", "education-num", "capital-gain", "capital-loss"];
+  const champsTxt = ["workclass", "occupation", "marital-status", "relationship"];
+
+  document.getElementById("formulaire").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const bouton = document.getElementById("bouton");
+    const zone = document.getElementById("resultat");
+    const features = {};
+    champsNum.forEach(id => features[id] = Number(document.getElementById(id).value));
+    champsTxt.forEach(id => features[id] = document.getElementById(id).value);
+
+    bouton.disabled = true;
+    bouton.textContent = "Prédiction en cours…";
+    try {
+      const rep = await fetch("/predict", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ features })
+      });
+      const data = await rep.json();
+      if (!rep.ok) throw new Error(data.detail || "Erreur " + rep.status);
+      const c = CLASSES[data.prediction] || { texte: "Classe " + data.prediction, detail: "", css: "c1" };
+      zone.innerHTML = '<h2>Résultat</h2><div class="badge ' + c.css + '">' + c.texte +
+        '</div><p class="vide">' + c.detail + ' (classe ' + data.prediction + ')</p>';
+    } catch (err) {
+      zone.innerHTML = '<h2>Résultat</h2><p class="erreur">' + err.message + '</p>';
+    } finally {
+      bouton.disabled = false;
+      bouton.textContent = "Prédire";
+    }
+  });
+</script>
+</body>
+</html>

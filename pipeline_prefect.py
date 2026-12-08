@@ -31,6 +31,11 @@ CONTAINER_NAME = "fastapi-mlflow-app"
 LOCAL_IMAGE = f"{IMAGE_NAME}:{IMAGE_TAG}"
 HUB_IMAGE = f"{DOCKER_USER}/{IMAGE_NAME}:{IMAGE_TAG}"
 
+# Image du serveur MLflow (excellence)
+MLFLOW_IMAGE = os.getenv("MLFLOW_IMAGE", "sarra_mejbri_4dasi9_mlflow")
+MLFLOW_CONTAINER = "mlflow-server"
+HUB_MLFLOW_IMAGE = f"{DOCKER_USER}/{MLFLOW_IMAGE}:latest"
+
 CODE_FILES = ["model_pipeline.py", "main.py", "pipeline_prefect.py"]
 
 
@@ -179,6 +184,30 @@ def docker_run():
     get_run_logger().info("API conteneurisée : http://127.0.0.1:8000/docs")
 
 
+@task(name="docker-build-mlflow")
+def docker_build_mlflow():
+    _run(["docker", "build", "-f", "Dockerfile.mlflow", "-t", MLFLOW_IMAGE, "."])
+
+
+@task(name="docker-run-mlflow")
+def docker_run_mlflow():
+    _run(["docker", "rm", "-f", MLFLOW_CONTAINER], allow_fail=True)
+    _run([
+        "docker", "run", "-d", "--name", MLFLOW_CONTAINER,
+        "-p", "5000:5000", "-v", "mlflow_data:/mlflow", MLFLOW_IMAGE,
+    ])
+    get_run_logger().info(
+        "Serveur MLflow conteneurisé : http://127.0.0.1:5000 "
+        "(export MLFLOW_TRACKING_URI=http://127.0.0.1:5000 pour y envoyer les runs)"
+    )
+
+
+@task(name="docker-push-mlflow")
+def docker_push_mlflow():
+    _run(["docker", "tag", MLFLOW_IMAGE, HUB_MLFLOW_IMAGE])
+    _run(["docker", "push", HUB_MLFLOW_IMAGE])
+
+
 # ---------------------------------------------------------------------------
 # Task - lancement de l'API FastAPI (atelier 4)
 # ---------------------------------------------------------------------------
@@ -257,6 +286,14 @@ def flow_docker():
     docker_run()
 
 
+@flow(name="mlflow-docker", log_prints=True)
+def flow_mlflow_docker():
+    """Excellence : construire, publier et lancer l'image du serveur MLflow."""
+    docker_build_mlflow()
+    docker_push_mlflow()
+    docker_run_mlflow()
+
+
 FLOWS = {
     "all": flow_all,
     "train": flow_train,
@@ -267,6 +304,7 @@ FLOWS = {
     "mlflow": flow_mlflow,
     "docker": flow_docker,
     "cd": flow_cd,
+    "mlflow-docker": flow_mlflow_docker,
 }
 
 
